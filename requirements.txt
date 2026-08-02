@@ -1,0 +1,8 @@
+streamlit>=1.37
+pandas
+plotly
+supabase>=2.0.0
+qrcode
+pillow
+fpdf2
+streamlit-autorefresh>=1.0.1
