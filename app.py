@@ -540,6 +540,11 @@ elif st.session_state.admin_authenticated:
 # STAFF FLOW
 # ==========================================================
 def render_owner_setup():
+    if st.button("← Back to customer menu", key="back_from_owner_setup"):
+        st.session_state.staff_gate_open = False
+        st.session_state.admin_authenticated = False
+        st.session_state.secret_clicks = 0
+        st.rerun()
     st.subheader("👋 Welcome — set up this restaurant's dashboard")
     st.caption(f"You're the first person to open this site, so you're claiming ownership of it. "
                f"A default staff PIN ({DEFAULT_PIN}) is active until you set your own below.")
@@ -600,6 +605,10 @@ def render_owner_setup():
             st.rerun()
 
 def render_pin_gate():
+    if st.button("← Back to customer menu", key="back_from_pin_gate"):
+        st.session_state.staff_gate_open = False
+        st.session_state.secret_clicks = 0
+        st.rerun()
     st.subheader("Staff access")
 
     now = time.time()
@@ -928,7 +937,7 @@ def render_manage_menu():
         existing_cat_choice = colc.selectbox("Category", ["-- New Category --"] + existing_categories)
         f_cat_new = colc2.text_input("New category name (if above is New)")
         chosen_photo = st.selectbox("Use a photo from your library", list(photo_options.keys()))
-        new_upload = st.file_uploader("...or upload a new photo", type=["png", "jpg", "jpeg"])
+        new_upload = st.file_uploader("...or upload a new photo", type=["png", "jpg", "jpeg", "webp", "heic", "heif", "gif"])
         submitted = st.form_submit_button("Save item", type="primary")
 
     if submitted:
@@ -979,11 +988,29 @@ def render_manage_menu():
 def render_photo_library():
     st.subheader("🖼️ Photo library")
     st.caption("Upload photos ahead of time, then pick them when adding menu items.")
-    uploads = st.file_uploader("Upload photos", type=["png", "jpg", "jpeg"], accept_multiple_files=True)
+
+    if "photo_uploader_key" not in st.session_state:
+        st.session_state.photo_uploader_key = 0
+    if "photo_select_mode" not in st.session_state:
+        st.session_state.photo_select_mode = False
+    if "photo_selected_ids" not in st.session_state:
+        st.session_state.photo_selected_ids = set()
+
+    # Accept everything a phone might have in its library, not just png/jpg — iPhones save
+    # photos as HEIC by default, and browsers/WhatsApp downloads are often webp.
+    uploads = st.file_uploader(
+        "Upload photos", type=["png", "jpg", "jpeg", "webp", "heic", "heif", "gif"],
+        accept_multiple_files=True,
+        key=f"photo_uploader_{st.session_state.photo_uploader_key}",
+    )
     if uploads:
         for u in uploads:
             upload_photo_file(u)
         st.success(f"Uploaded {len(uploads)} photo(s).")
+        # Bump the key so next render gets a *new*, empty uploader widget — otherwise
+        # Streamlit keeps resubmitting the same files on every later rerun (autorefresh,
+        # another button elsewhere, etc.), which is what was causing photos to "multiply".
+        st.session_state.photo_uploader_key += 1
         st.rerun()
 
     photos = load_photos()
@@ -991,13 +1018,40 @@ def render_photo_library():
         st.markdown("<div class='empty-state'>No photos uploaded yet.</div>", unsafe_allow_html=True)
         return
 
+    sel_col1, sel_col2 = st.columns([3, 2])
+    select_mode = sel_col1.toggle("Select multiple to delete", value=st.session_state.photo_select_mode,
+                                    key="photo_select_mode_toggle")
+    if select_mode != st.session_state.photo_select_mode:
+        st.session_state.photo_select_mode = select_mode
+        st.session_state.photo_selected_ids = set()
+        st.rerun()
+
+    if select_mode:
+        n_selected = len(st.session_state.photo_selected_ids)
+        if sel_col2.button(f"🗑️ Delete {n_selected} selected" if n_selected else "🗑️ Delete selected",
+                            disabled=n_selected == 0, use_container_width=True, type="primary"):
+            for p in photos:
+                if p["id"] in st.session_state.photo_selected_ids:
+                    delete_photo(p)
+            st.session_state.photo_selected_ids = set()
+            st.success(f"Deleted {n_selected} photo(s).")
+            st.rerun()
+
     cols = st.columns(2)  # Better mobile spacing than 4 columns
     for i, p in enumerate(photos):
         with cols[i % 2]:
             st.image(p["url"], use_container_width=True, caption=p["name"])
-            if st.button("🗑️ Remove", key=f"rmphoto_{p['id']}", use_container_width=True):
-                delete_photo(p)
-                st.rerun()
+            if select_mode:
+                checked = p["id"] in st.session_state.photo_selected_ids
+                new_checked = st.checkbox("Select", value=checked, key=f"selphoto_{p['id']}")
+                if new_checked and not checked:
+                    st.session_state.photo_selected_ids.add(p["id"])
+                elif checked and not new_checked:
+                    st.session_state.photo_selected_ids.discard(p["id"])
+            else:
+                if st.button("🗑️ Remove", key=f"rmphoto_{p['id']}", use_container_width=True):
+                    delete_photo(p)
+                    st.rerun()
 
 
 def render_qr_code():
@@ -1329,7 +1383,7 @@ def render_cart_tab(menu):
         upload_mode = st.radio("Add proof", ["Choose from my files", "Take a photo now"],
                                 horizontal=True, label_visibility="collapsed")
         if upload_mode == "Choose from my files":
-            proof_file = st.file_uploader("Upload screenshot or receipt", type=["png", "jpg", "jpeg", "pdf"])
+            proof_file = st.file_uploader("Upload screenshot or receipt", type=["png", "jpg", "jpeg", "webp", "heic", "heif", "pdf"])
             if proof_file is not None:
                 proof_bytes, proof_name, proof_type = proof_file.getvalue(), proof_file.name, proof_file.type
         else:
